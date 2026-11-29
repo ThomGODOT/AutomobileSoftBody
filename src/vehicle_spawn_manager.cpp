@@ -368,7 +368,7 @@ void VehicleSpawnManager::set_preview_yaw(float radians) {
 	if (car == nullptr) {
 		return;
 	}
-	preview_yaw = Math::wrapf(radians, -Math_TAU / 2.0, Math_TAU / 2.0);
+	preview_yaw = Math::wrapf(radians, -3.14159265358979323846, 3.14159265358979323846);
 	_apply_transform(car->get_global_position());
 }
 
