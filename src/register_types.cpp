@@ -1,5 +1,7 @@
 #include "register_types.h"
 #include "soft_body_solver_3d.h"
+#include "crash_replay_recorder.h"
+#include "vehicle_spawn_manager.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/defs.hpp>
@@ -13,6 +15,8 @@ void initialize_mobile_softbody_module(ModuleInitializationLevel level) {
     }
 
     GDREGISTER_CLASS(SoftBodySolver3D);
+    GDREGISTER_CLASS(CrashReplayRecorder);
+    GDREGISTER_CLASS(VehicleSpawnManager);
 }
 
 void uninitialize_mobile_softbody_module(ModuleInitializationLevel level) {
