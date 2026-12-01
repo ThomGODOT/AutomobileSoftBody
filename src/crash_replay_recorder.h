@@ -46,7 +46,7 @@ private:
 	float cut_seconds = 1.8f;
 	float slowmo_scale = 0.2f;
 	float slowmo_window = 1.4f;
-	float shake_strength = 0.18f;
+	float shake_strength = 0.08f;
 	bool loop_playback = false;
 
 	std::vector<Track> tracks;
@@ -76,6 +76,12 @@ private:
 	Vector3 shot_anchor;
 	Vector3 cam_position;
 	bool cam_valid = false;
+	Vector3 heading_smooth = Vector3(0.0f, 0.0f, -1.0f);
+	bool heading_valid = false;
+	Vector3 cam_look;
+	bool look_valid = false;
+	Vector3 focus_smooth;
+	bool focus_valid = false;
 	Camera3D *replay_cam = nullptr;
 	uint64_t previous_cam = 0;
 	bool was_paused = false;

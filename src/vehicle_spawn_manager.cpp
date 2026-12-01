@@ -368,7 +368,7 @@ void VehicleSpawnManager::set_preview_yaw(float radians) {
 	if (car == nullptr) {
 		return;
 	}
-        preview_yaw = Math::wrapf(static_cast<float>(radians), -3.14159265358979323846f, 3.14159265358979323846f);
+	preview_yaw = Math::wrapf(radians, -3.14159265358979323846f, 3.14159265358979323846f);
 	_apply_transform(car->get_global_position());
 }
 
@@ -447,11 +447,21 @@ void VehicleSpawnManager::set_player_control(Node3D *car, bool enabled) {
 			car->set(name, enabled);
 		}
 	}
+	bool handled = false;
 	for (int i = 0; i < control_methods.size(); i++) {
 		StringName name = control_methods[i];
 		if (car->has_method(name)) {
 			car->call(name, enabled);
+			handled = true;
 			break;
+		}
+	}
+	if (!handled && car->has_method("set_controls_locked")) {
+		car->call("set_controls_locked", !enabled);
+		if (!enabled && car->has_method("shutdown_engine")) {
+			car->call("shutdown_engine");
+		} else if (enabled && car->has_method("resume_engine")) {
+			car->call("resume_engine");
 		}
 	}
 }

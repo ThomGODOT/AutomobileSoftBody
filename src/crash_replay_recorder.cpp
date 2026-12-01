@@ -359,6 +359,7 @@ float CrashReplayRecorder::_speed_at(float t) const {
 
 bool CrashReplayRecorder::play_clip(int index) {
 	if (playing || index < 0 || index >= (int)clips.size() || !is_inside_tree()) {
+		UtilityFunctions::push_warning(vformat("CrashReplayRecorder: play_clip(%d) refused (playing=%s, clips=%d)", index, playing ? "true" : "false", (int)clips.size()));
 		return false;
 	}
 	const Clip &clip = clips[index];
@@ -397,9 +398,13 @@ bool CrashReplayRecorder::play_clip(int index) {
 	current_shot = -1;
 	current_slot = -1;
 	cam_valid = false;
+	heading_valid = false;
+	look_valid = false;
+	focus_valid = false;
 	set_process(true);
 	_apply(0.0f);
 	_update_camera(0.0f, 0.0f);
+	UtilityFunctions::print(vformat("CrashReplayRecorder: replay started, clip %d, %d frames, %d vehicles", index, clip.frames, (int)clip.ids.size()));
 	emit_signal("playback_started", index);
 	return true;
 }
@@ -493,15 +498,7 @@ int CrashReplayRecorder::_shot_for(int slot) const {
 void CrashReplayRecorder::_enter_shot(int shot, int slot, float t) {
 	const Clip &clip = clips[play_index];
 	Transform3D focus = _sample(clip, clip.focus, t);
-	Vector3 ahead = _sample(clip, clip.focus, std::min(t + 0.25f, get_playback_duration())).origin;
-	Vector3 behind = _sample(clip, clip.focus, std::max(t - 0.25f, 0.0f)).origin;
-	Vector3 heading = ahead - behind;
-	heading.y = 0.0f;
-	if (heading.length() < 0.3f) {
-		heading = -focus.basis.get_column(2);
-		heading.y = 0.0f;
-	}
-	heading = heading.length() > 0.001f ? heading.normalized() : Vector3(0.0f, 0.0f, -1.0f);
+	Vector3 heading = heading_valid ? heading_smooth : Vector3(0.0f, 0.0f, -1.0f);
 	Vector3 right = heading.cross(UP);
 	Vector3 p = focus.origin;
 
@@ -511,6 +508,7 @@ void CrashReplayRecorder::_enter_shot(int shot, int slot, float t) {
 	shot_side = (slot % 2 == 0) ? 1.0f : -1.0f;
 	shot_phase = (float)UtilityFunctions::randf() * 6.2831853f;
 	cam_valid = false;
+	look_valid = false;
 
 	switch (shot) {
 		case 1:
@@ -534,23 +532,42 @@ void CrashReplayRecorder::_update_camera(float t, float dt) {
 		return;
 	}
 	const Clip &clip = clips[play_index];
+	Transform3D focus = _sample(clip, clip.focus, t);
+	if (!focus_valid) {
+		focus_smooth = focus.origin;
+		focus_valid = true;
+	} else if (dt > 0.0f) {
+		focus_smooth = focus_smooth.lerp(focus.origin, 1.0f - std::exp(-10.0f * dt));
+	} else {
+		focus_smooth = focus.origin;
+	}
+	Vector3 p = focus_smooth;
+	Vector3 ahead = _sample(clip, clip.focus, std::min(t + 0.25f, get_playback_duration())).origin;
+	Vector3 behind = _sample(clip, clip.focus, std::max(t - 0.25f, 0.0f)).origin;
+	Vector3 raw = ahead - behind;
+	raw.y = 0.0f;
+	if (raw.length() >= 0.3f) {
+		raw = raw.normalized();
+		if (!heading_valid) {
+			heading_smooth = raw;
+			heading_valid = true;
+		} else if (dt > 0.0f) {
+			Vector3 mixed = heading_smooth.lerp(raw, 1.0f - std::exp(-3.0f * dt));
+			heading_smooth = mixed.length() > 0.001f ? mixed.normalized() : raw;
+		}
+	} else if (!heading_valid) {
+		Vector3 fallback = -focus.basis.get_column(2);
+		fallback.y = 0.0f;
+		heading_smooth = fallback.length() > 0.001f ? fallback.normalized() : Vector3(0.0f, 0.0f, -1.0f);
+		heading_valid = true;
+	}
+	Vector3 heading = heading_smooth;
 	int slot = shot_override >= 0 ? 0 : (int)(t / std::max(cut_seconds, 0.3f));
 	int shot = _shot_for(slot);
 	if (shot != current_shot || slot != current_slot) {
 		_enter_shot(shot, slot, t);
 	}
 
-	Transform3D focus = _sample(clip, clip.focus, t);
-	Vector3 p = focus.origin;
-	Vector3 ahead = _sample(clip, clip.focus, std::min(t + 0.25f, get_playback_duration())).origin;
-	Vector3 behind = _sample(clip, clip.focus, std::max(t - 0.25f, 0.0f)).origin;
-	Vector3 heading = ahead - behind;
-	heading.y = 0.0f;
-	if (heading.length() < 0.3f) {
-		heading = -focus.basis.get_column(2);
-		heading.y = 0.0f;
-	}
-	heading = heading.length() > 0.001f ? heading.normalized() : Vector3(0.0f, 0.0f, -1.0f);
 	Vector3 right = heading.cross(UP);
 
 	float crash_t = clip.crash_frame / clip.hz;
@@ -586,9 +603,17 @@ void CrashReplayRecorder::_update_camera(float t, float dt) {
 			break;
 	}
 
-	float amp = shake_strength * std::max(0.0f, 1.0f - std::abs(t - crash_t) / 0.6f);
-	if (amp > 0.0f && !playback_paused) {
-		pos += Vector3((float)UtilityFunctions::randf() - 0.5f, (float)UtilityFunctions::randf() - 0.5f, (float)UtilityFunctions::randf() - 0.5f) * amp * 2.0f;
+	if (!look_valid) {
+		cam_look = look;
+		look_valid = true;
+	} else if (dt > 0.0f) {
+		cam_look = cam_look.lerp(look, 1.0f - std::exp(-12.0f * dt));
+	}
+	look = cam_look;
+
+	float amp = shake_strength * smooth01(1.0f - std::abs(t - crash_t) / 0.6f);
+	if (amp > 0.0f) {
+		pos += Vector3(std::sin(t * 43.0f), std::sin(t * 57.0f + 1.3f), std::sin(t * 49.0f + 2.1f)) * amp;
 	}
 
 	Vector3 direction = look - pos;
@@ -597,6 +622,9 @@ void CrashReplayRecorder::_update_camera(float t, float dt) {
 	}
 	if (std::abs(direction.normalized().y) > 0.999f) {
 		direction += heading * 0.05f;
+	}
+	if (!replay_cam->is_current()) {
+		replay_cam->make_current();
 	}
 	replay_cam->set_global_transform(Transform3D(Basis::looking_at(direction, UP), pos));
 
@@ -653,6 +681,7 @@ void CrashReplayRecorder::_process(double delta) {
 			} else {
 				play_time = duration;
 				_apply(play_time);
+				UtilityFunctions::print("CrashReplayRecorder: replay finished");
 				stop_playback();
 				return;
 			}
